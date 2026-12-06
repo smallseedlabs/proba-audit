@@ -217,17 +217,24 @@ export class MetricsAnalytics {
   async getMetricsSummary(scope: AnalyticsScope, query: SummaryQuery): Promise<MetricsSummary> {
     this.checkScope(scope);
     const q = this.parseSummary(query);
-    const campaignId = q.campaignId ? (await this.store.resolveCampaignIds(scope.workspaceId, [q.campaignId]))[0] ?? q.campaignId : undefined;
-    const campaignIds = scope.campaignIds ? await this.store.resolveCampaignIds(scope.workspaceId, scope.campaignIds) : undefined;
-    const summary = await this.readSummary(scope, q, this.source, campaignId, campaignIds);
+    const resolvedScope = q.campaignId ? await this.store.resolveCampaignScope?.(scope.workspaceId, q.campaignId) : undefined;
+    const effectiveScope = resolvedScope ? { ...scope, workspaceId: resolvedScope.workspaceId } : scope;
+    const campaignId = resolvedScope
+      ? resolvedScope.campaignId
+      : q.campaignId
+        ? (await this.store.resolveCampaignIds(scope.workspaceId, [q.campaignId]))[0] ?? q.campaignId
+        : undefined;
+    const campaignIds = scope.campaignIds ? await this.store.resolveCampaignIds(effectiveScope.workspaceId, scope.campaignIds) : undefined;
+    const summary = await this.readSummary(effectiveScope, q, this.source, campaignId, campaignIds);
     // Ads daily observations produce daily rollups with source_granularity=day. The default
     // ingest grain is hour (stub). If a day query finds nothing at the configured grain, try
     // the other grain rather than inventing zeros. Mixed grains for the same campaign still
     // prefer the configured grain so they are not added together.
     if (summary.totals.length === 0 && q.granularity === 'day' && this.source === 'hour') {
-      return this.readSummary(scope, q, 'day', campaignId, campaignIds);
+      const fallback = await this.readSummary(effectiveScope, q, 'day', campaignId, campaignIds);
+      return { ...fallback, workspaceId: scope.workspaceId };
     }
-    return summary;
+    return { ...summary, workspaceId: scope.workspaceId };
   }
 
   private async readSummary(

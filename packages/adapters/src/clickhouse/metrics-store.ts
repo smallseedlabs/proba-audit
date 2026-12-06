@@ -603,6 +603,31 @@ export class ClickHouseMetricsStore implements MetricsStore {
     return out;
   }
 
+  async resolveCampaignScope(workspaceId: string, id: string): Promise<{ workspaceId: string; campaignId: string } | undefined> {
+    const exact = await this.rows<{ workspace_id: string; provider_campaign_id: string }>(
+      `SELECT workspace_id, provider_campaign_id FROM metric_campaign_map FINAL
+       WHERE workspace_id = {workspaceId:String} AND proba_campaign_id = {id:String}
+       LIMIT 1`,
+      { workspaceId, id }
+    );
+    if (exact[0]) return { workspaceId: exact[0].workspace_id, campaignId: exact[0].provider_campaign_id };
+    if (workspaceId === 'seedbed') {
+      const shared = await this.rows<{ workspace_id: string; provider_campaign_id: string }>(
+        `SELECT workspace_id, provider_campaign_id FROM metric_campaign_map FINAL
+         WHERE proba_campaign_id = {id:String}
+         LIMIT 1`,
+        { id }
+      );
+      if (shared[0]) return { workspaceId: shared[0].workspace_id, campaignId: shared[0].provider_campaign_id };
+    }
+    return undefined;
+  }
+
+  async listObservationWorkspaces(): Promise<string[]> {
+    const rows = await this.rows<{ workspace_id: string }>('SELECT DISTINCT workspace_id FROM metric_observations');
+    return rows.map((r) => r.workspace_id).filter((w) => w.length > 0);
+  }
+
   async ping(): Promise<void> {
     const result = await this.client.ping();
     if (!result.success) throw result.error;
