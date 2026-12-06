@@ -78,7 +78,10 @@ export function authorize(identity: VerifiedIdentity, policy: AccessPolicy, work
   const email = identity.email.trim().toLowerCase();
   const domain = email.slice(email.lastIndexOf('@') + 1);
   const admin = policy.adminEmails.includes(email);
-  const viewer = policy.allowedEmails.includes(email) || policy.allowedEmailDomains.includes(domain);
+  const viewer =
+    policy.allowedEmails.includes(email) ||
+    policy.allowedEmailDomains.includes('*') ||
+    policy.allowedEmailDomains.includes(domain);
   if (!admin && !viewer) return { ok: false, reason: 'not_allowed' };
   return { ok: true, session: { subject: identity.subject, email, role: admin ? 'admin' : 'viewer', workspaceId } };
 }

@@ -503,7 +503,7 @@ export class ReadService {
 
   async summary(ctx: AccessContext, q: SummaryQueryParams): Promise<SummaryResponse> {
     const result = await this.analytics(() => this.d.analytics.getMetricsSummary(ctx, { from: q.from, to: q.to, granularity: q.granularity, ...(q.campaignId ? { campaignId: q.campaignId } : {}) }));
-    return { ...result, freshness: await this.freshness(ctx) };
+    return { ...result, freshness: await this.freshness(ctx, q.campaignId) };
   }
 
   async compare(ctx: AccessContext, q: CompareQueryParams): Promise<CompareResponse> {
@@ -514,7 +514,7 @@ export class ReadService {
       ...(q.campaignId ? { campaignId: q.campaignId } : {}),
     };
     const result = await this.analytics(() => this.d.analytics.comparePeriods(ctx, query));
-    return { ...result, freshness: await this.freshness(ctx) };
+    return { ...result, freshness: await this.freshness(ctx, q.campaignId) };
   }
 
   /** Top campaigns by spend: the per-campaign rows of the summary, cut to `limit`. */
@@ -541,9 +541,11 @@ export class ReadService {
     }
   }
 
-  private async freshness(ctx: AccessContext): Promise<DataFreshness> {
-    const scope = await this.d.scope(ctx);
-    const f = await this.d.metricsStore.getFreshness(ctx.workspaceId, scope.accounts);
+  private async freshness(ctx: AccessContext, campaignId?: string): Promise<DataFreshness> {
+    const resolved = campaignId ? await this.d.metricsStore.resolveCampaignScope?.(ctx.workspaceId, campaignId) : undefined;
+    const effectiveCtx = resolved ? { ...ctx, workspaceId: resolved.workspaceId } : ctx;
+    const scope = await this.d.scope(effectiveCtx);
+    const f = await this.d.metricsStore.getFreshness(effectiveCtx.workspaceId, scope.accounts);
     const asOf = f.rollupsComputedAt && f.observationsFetchedAt ? new Date(Math.min(Date.parse(f.rollupsComputedAt), Date.parse(f.observationsFetchedAt))).toISOString() : null;
     return { asOf, ...f };
   }
