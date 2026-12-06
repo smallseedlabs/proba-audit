@@ -98,17 +98,32 @@ export class RollupWorker {
   }
 
   private async run(): Promise<RollupRunResult> {
+    const { metricsStore, options } = this.deps;
+    const discovered = (await metricsStore.listObservationWorkspaces?.().catch(() => [])) ?? [];
+    const workspaces = [...new Set([options.workspaceId, ...discovered])];
+    let lastCompleted: RollupRunResult | undefined;
+    let lastFailed: RollupRunResult | undefined;
+    for (const workspaceId of workspaces) {
+      const res = await this.runWorkspace(workspaceId);
+      if (res.status === 'completed') lastCompleted = res;
+      else if (res.status === 'failed') lastFailed = res;
+    }
+    return lastFailed ?? lastCompleted ?? { status: 'idle' };
+  }
+
+  private async runWorkspace(workspaceId: string): Promise<RollupRunResult> {
     const { metricsStore, checkpoints, clock, ids, logger, options } = this.deps;
     const startedMs = clock.now().getTime();
     const runId = ids.uuid();
-    const log = logger.child({ traceId: runId, workspaceId: options.workspaceId });
+    const log = logger.child({ traceId: runId, workspaceId });
     const emitter = this.deps.emitter?.forTrace(runId);
     const actor = { type: 'service' as const, id: options.serviceName };
+    const checkpointKey: CheckpointKey = { ...this.key, workspaceId };
 
     let window: { from: string; to: string } | undefined;
     try {
-      const previous = await checkpoints.get(this.key);
-      const changed = await metricsStore.changedSince(options.workspaceId, previous?.cursor);
+      const previous = await checkpoints.get(checkpointKey);
+      const changed = await metricsStore.changedSince(workspaceId, previous?.cursor);
       if (!changed) {
         log.debug('rollup idle: nothing changed', { lifecycle: 'rollup_idle' });
         return { status: 'idle' };
@@ -123,21 +138,21 @@ export class RollupWorker {
       const end = Date.parse(changed.to);
       for (let from = Date.parse(changed.from); from < end; from += step) {
         const to = Math.min(from + step, end);
-        const request = { workspaceId: options.workspaceId, from: new Date(from).toISOString(), to: new Date(to).toISOString() };
+        const request = { workspaceId, from: new Date(from).toISOString(), to: new Date(to).toISOString() };
         hourRows += await metricsStore.computeRollups({ bucket: 'hour', ...request });
         dayRows += await metricsStore.computeRollups({ bucket: 'day', ...request });
         chunks += 1;
       }
 
-      await checkpoints.set(this.key, { cursor: changed.watermark, runId });
+      await checkpoints.set(checkpointKey, { cursor: changed.watermark, runId });
       const durationMs = clock.now().getTime() - startedMs;
       await emitter?.emit({
         actor,
-        workspaceId: options.workspaceId,
+        workspaceId,
         action: 'metrics.rollup_run',
         category: 'metrics',
         outcome: 'success',
-        target: { type: 'metrics_rollups', id: options.workspaceId },
+        target: { type: 'metrics_rollups', id: workspaceId },
         durationMs,
         details: { period: window, observationCount: changed.observationCount, rows: { hour: hourRows, day: dayRows }, chunks },
       });
@@ -149,11 +164,11 @@ export class RollupWorker {
       log.error('rollup failed', { lifecycle: 'rollup_failed', error: message, durationMs });
       await emitter?.emit({
         actor,
-        workspaceId: options.workspaceId,
+        workspaceId,
         action: 'metrics.rollup_run',
         category: 'metrics',
         outcome: 'failure',
-        target: { type: 'metrics_rollups', id: options.workspaceId },
+        target: { type: 'metrics_rollups', id: workspaceId },
         errorCode: 'rollup_failed',
         errorMessage: message,
         durationMs,

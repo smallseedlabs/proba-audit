@@ -75,6 +75,13 @@ export interface MetricsStore {
    * portal query by provider id still matches. Empty input stays empty.
    */
   resolveCampaignIds(workspaceId: string, ids: readonly string[]): Promise<string[]>;
+  /**
+   * Resolve a campaign id (and its owning workspace_id when the caller queries from a shared
+   * portal workspace such as `seedbed` while Ads observations live under `ws_<userId>`).
+   */
+  resolveCampaignScope?(workspaceId: string, id: string): Promise<{ workspaceId: string; campaignId: string } | undefined>;
+  /** Distinct workspace_ids that have observations stored (used by rollup to cover all workspaces). */
+  listObservationWorkspaces?(): Promise<string[]>;
   /** Throws if the backing service is unreachable. */
   ping(): Promise<void>;
   close(): Promise<void>;
